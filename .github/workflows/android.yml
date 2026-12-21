@@ -1,0 +1,108 @@
+name: Build Android debug APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Keep dx in sync with the dioxus version in Cargo.lock.
+  DIOXUS_VERSION: "0.7.10"
+  ANDROID_API: "34"
+  BUILD_TOOLS: "34.0.0"
+  NDK_VERSION: "27.0.12077973"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up the Android SDK tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform, build tools and NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-${ANDROID_API}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Set up Rust with the Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: android-debug
+
+      - name: Cache Gradle and dx files
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.dx
+          key: android-gradle-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Dioxus.toml') }}
+          restore-keys: |
+            android-gradle-${{ runner.os }}-
+
+      - name: Install the Dioxus CLI (prebuilt binary)
+        run: |
+          curl -fsSL -o /tmp/dx.zip "https://github.com/DioxusLabs/dioxus/releases/download/v${DIOXUS_VERSION}/dx-x86_64-unknown-linux-gnu.zip"
+          unzip -o -d "$HOME/.cargo/bin" /tmp/dx.zip
+          chmod +x "$HOME/.cargo/bin/dx"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/dx" --version
+
+      - name: Build the debug APK with dx
+        run: |
+          dx build --platform android --target aarch64-linux-android --features mobile --verbose
+
+      - name: Put the Wet launcher icons into the Android project
+        run: |
+          set -euo pipefail
+          PROJECT_DIR="$(dirname "$(find target/dx -type f -name gradlew | head -n 1)")"
+          echo "Android project: $PROJECT_DIR"
+          RES="$PROJECT_DIR/app/src/main/res"
+          # dx 0.7.10 always writes its default Dioxus icons. Replace them with ours.
+          find "$RES" -name 'ic_launcher.webp' -delete
+          rm -f "$RES/mipmap-anydpi-v26/ic_launcher.xml"
+          cp -r assets/android/mipmap-* "$RES/"
+          cd "$PROJECT_DIR"
+          ./gradlew assembleDebug --console=plain
+          echo "APK_PATH=$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+
+      - name: Check app name, identifier and INTERNET permission
+        run: |
+          set -euo pipefail
+          AAPT="$ANDROID_HOME/build-tools/${BUILD_TOOLS}/aapt"
+          "$AAPT" dump badging "$APK_PATH" > /tmp/apk-info.txt
+          grep -q "package: name='com.slimane.wet'" /tmp/apk-info.txt
+          grep -q "application-label:'Wet'" /tmp/apk-info.txt
+          grep -E "^(package|application-label):" /tmp/apk-info.txt
+          "$AAPT" dump permissions "$APK_PATH" > /tmp/apk-permissions.txt
+          cat /tmp/apk-permissions.txt
+          grep -q "android.permission.INTERNET" /tmp/apk-permissions.txt
+          unzip -l "$APK_PATH" | grep -q "lib/arm64-v8a/libmain.so"
+          echo "APK checks passed."
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: wet-android-debug
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+          retention-days: 30
