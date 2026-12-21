@@ -1,2 +1,2 @@
-# Wet-Rust
-wet building with rust 
+# Wet-
+see the weather before getting wet.
