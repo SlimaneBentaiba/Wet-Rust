@@ -22,20 +22,37 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up the Android SDK tools
         uses: android-actions/setup-android@v3
+        with:
+          # Do not install the obsolete "tools" package (the old default).
+          # We install only the packages we need in the next step.
+          packages: ''
 
       - name: Install Android platform, build tools and NDK
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "platform-tools" "platforms;android-${ANDROID_API}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}"
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-          echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          if ! command -v sdkmanager > /dev/null 2>&1; then
+            CMDLINE_BIN="$(dirname "$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)")"
+            export PATH="$CMDLINE_BIN:$PATH"
+          fi
+          sdkmanager --version
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          sdkmanager --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-${ANDROID_API}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          test -d "$SDK_ROOT/platforms/android-${ANDROID_API}"
+          test -d "$SDK_ROOT/build-tools/${BUILD_TOOLS}"
+          test -d "$SDK_ROOT/ndk/${NDK_VERSION}"
 
       - name: Set up Rust with the Android target
         uses: dtolnay/rust-toolchain@stable
