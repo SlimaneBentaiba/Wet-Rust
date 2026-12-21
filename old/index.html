@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wet</title>
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-dark.ico">
+<link rel="apple-touch-icon" href="icon-dark-192.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@200;300;400;500&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#000;--fg:#fff;--line:rgba(255,255,255,.16)}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+main{max-width:1200px;min-height:100vh;margin:auto;padding:40px 48px;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px 72px;align-content:center}
+header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:16px}
+h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
+h2{font-size:13px;font-weight:500;margin-bottom:12px}
+button{background:none;color:var(--fg);border:1px solid var(--line);border-radius:99px;padding:10px 20px;font:inherit;font-size:14px;cursor:pointer;transition:transform .1s ease-out,border-color .2s}
+button:hover{border-color:var(--fg)}button:active{transform:scale(.97)}
+button:focus-visible{outline:2px solid var(--fg);outline-offset:3px}
+.temp{font-size:clamp(96px,14vw,184px);font-weight:200;line-height:1;letter-spacing:-.05em}
+.cond{font-size:22px;margin:8px 0 32px}
+.row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
+section{margin-bottom:36px}
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(56px,1fr);overflow-x:auto;scrollbar-width:none;text-align:center;gap:4px;font-size:14px}
+.strip::-webkit-scrollbar{display:none}
+.strip div{display:grid;justify-items:center;gap:8px}
+svg{width:24px;height:24px;fill:none;stroke:var(--fg);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.bars{display:flex;gap:6px;align-items:flex-end;height:96px}
+.bars div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px;font-size:12px}
+.bars i{width:4px;border-radius:4px;background:var(--fg);min-height:4px}
+.day{width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;text-align:left;display:grid;grid-template-columns:1fr 40px 1fr 1fr;align-items:center;padding:10px 12px}
+.day[aria-pressed=true]{background:rgba(255,255,255,.12)}.day:hover{background:rgba(255,255,255,.07)}.day:active{transform:scale(.99)}
+.day span:nth-child(3),.day span:last-child{text-align:right}
+footer{grid-column:1/-1;font-size:11px;color:#777;text-align:center}
+#curve{width:100%;height:110px;overflow:visible;stroke-width:1.5}#curve text{fill:var(--fg);stroke:none;font-size:12px;text-anchor:middle}
+.track{height:2px;background:var(--line);margin:16px 0 8px}.track i{display:block;height:2px;background:var(--fg)}.ends{display:flex;justify-content:space-between;font-size:13px}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr);padding:24px}.strip{overflow-x:auto;grid-auto-columns:56px}}
+.spin,.drift,.fall,.flash{will-change:transform,opacity}
+.spin{transform-box:view-box;transform-origin:12px 12px;animation:spin 16s linear infinite}
+.drift{animation:drift 4s ease-in-out infinite alternate}.back{animation-direction:alternate-reverse}
+.fall{animation:fall 1.4s linear infinite}.b{animation-delay:-.45s}.c{animation-delay:-.9s}
+.flash{animation:flash 3s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes drift{from{transform:translateX(-1.5px)}to{transform:translateX(1.5px)}}
+@keyframes fall{0%{transform:translate(1px,-2px);opacity:0}30%,70%{opacity:1}100%{transform:translate(-1px,2px);opacity:0}}
+@keyframes flash{0%,80%,90%,100%{opacity:1}85%,95%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;will-change:auto!important}}
+
+/* type and spacing: 8px grid */
+body{font-family:Geist,-apple-system,"Segoe UI",sans-serif;font-size:15px;line-height:1.6}
+main{max-width:1240px;padding:56px 48px 32px;gap:56px 96px;align-content:start}
+h1{font-size:18px;font-weight:500}
+h2{font-size:13px;font-weight:500;letter-spacing:.04em;margin-bottom:20px}
+.temp{font-weight:200;letter-spacing:-.06em}
+.cond{font-size:20px;font-weight:300;margin:16px 0 48px}
+.row{padding:14px 0}.row span:last-child{font-weight:500}
+section{margin-bottom:56px}#sun{margin-top:48px!important;margin-bottom:0}
+.strip{grid-auto-columns:minmax(64px,1fr);font-size:13px}
+.strip div{gap:14px}.strip b{font-weight:500;font-size:16px}
+.bars{height:104px}.bars div{gap:8px;font-size:11px}
+#curve{height:120px}#curve text{font-family:inherit}
+.day{font:inherit;font-size:15px;padding:14px 16px}
+footer{font-size:11px;letter-spacing:.03em}
+@media(max-width:860px){main{padding:32px 20px;gap:40px}section{margin-bottom:40px}}
+#refresh{width:44px;height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:50%}
+#refresh:hover{background:rgba(255,255,255,.1)}#refresh svg{width:20px;height:20px}
+.bars{height:136px}.bars div{justify-content:flex-end;min-width:0;white-space:nowrap}
+.bars em{width:4px;height:80px;display:flex;align-items:flex-end;background:rgba(255,255,255,.12);border-radius:4px}.bars em i{width:4px;min-height:0}
+header nav{display:flex;gap:4px;align-items:center}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Blida, Algeria</h1><nav><button id="install" hidden>Install app</button><button id="refresh" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5M20 3.5v5h-5"/></svg></button></nav></header>
+<div>
+  <div class="temp" id="temp"></div>
+  <p class="cond" id="cond"></p>
+  <div id="details"></div>
+  <section id="sun" style="margin-top:28px" hidden></section>
+</div>
+<div>
+  <section id="hourSec"><h2 id="hourTitle">Hourly</h2><div class="strip" id="hours" tabindex="0" aria-label="Hourly forecast"></div></section>
+  <section id="curveSec" hidden><h2>Temperature</h2><svg id="curve" viewBox="0 0 600 110" role="img" aria-label="Temperature trend"></svg></section>
+  <section><h2 id="rainTitle"></h2><div class="bars" id="bars"></div></section>
+  <section><h2>Week</h2><div id="week"></div></section>
+</div>
+<footer id="status" role="status"></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const cloud='<path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 10.5 3.8 3.8 0 0 0 7 18z"/>';
+const icons={
+ Clear:'<circle cx="12" cy="12" r="4"/><path class="spin" d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+ Night:'<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+ Cloudy:`<g class="drift">${cloud}</g>`,
+ Fog:'<path class="drift" d="M4 8h16"/><path class="drift back" d="M4 12h16"/><path class="drift" d="M4 16h16"/>',
+ Rain:'<path class="fall" d="M9 5l-4 7M11 15l-2 4"/><path class="fall b" d="M15 5l-4 7M17 15l-2 4"/><path class="fall c" d="M21 5l-4 7"/>',
+ Snow:'<path class="spin" d="M12 3v18M4 7.5l16 9M20 7.5l-16 9"/>',
+ Storm:'<path class="flash" d="M13 2L5 14h6l-1 8 9-13h-6z"/>'};
+const icon=c=>`<svg viewBox="0 0 24 24" role="img" aria-label="${c}">${icons[c]}</svg>`;
+const kind=w=>w<2?'Clear':w<4?'Cloudy':w<50?'Fog':w>94?'Storm':(w>70&&w<78)||w==85||w==86?'Snow':'Rain';
+const r=Math.round;
+const sky=(h,i)=>{const k=kind(h.weather_code[i]);return k==='Clear'&&!h.is_day[i]?'Night':k};
+function curve(t){const lo=Math.min(...t),span=Math.max(...t)-lo||1,pt=t.map((v,i)=>[12+i*576/(t.length-1),84-(v-lo)/span*60]);
+ $('curve').innerHTML=`<polyline points="${pt.join(' ')}"/>`+pt.map((q,i)=>i%3?'':`<text x="${q[0]}" y="${q[1]-10}">${r(t[i])}°</text>`).join('')}
+// Snapshot taken 14 Dec 2026, used when live data can't be reached.
+// [day, condition, high, low, rain %, gust km/h]
+const snap=[['Mon','Clear',15,8,0,19],['Tue','Cloudy',17,7,10,16],['Wed','Cloudy',17,10,10,19],['Thu','Cloudy',16,10,15,35],['Fri','Rain',16,11,65,43],['Sat','Clear',17,12,0,53],['Sun','Rain',11,8,65,69],['Mon','Rain',10,8,55,58]];
+function rows(list){$('details').innerHTML=list.map(([a,b])=>`<div class="row"><span>${a}</span><span>${b}</span></div>`).join('')}
+let sel=0,data=null;
+function week(d){$('week').innerHTML=d.map((x,i)=>`<button class="day" data-i="${i}" aria-pressed="${i===sel}"><span>${x[0]}</span>${icon(x[1])}<span>${x[4]}%</span><span>${x[3]}° / ${x[2]}°</span></button>`).join('')}
+function show(){
+ [...$('week').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===sel));
+ const name=sel?snapName(sel):'Today';
+ $('hourSec').hidden=false;
+ if(!data){$('curveSec').hidden=true;$('sun').hidden=true;const x=snap[sel];$('hourTitle').textContent=name;$('hours').innerHTML=`<p style="text-align:left">${x[1]}, ${x[3]}° / ${x[2]}°, rain ${x[4]}%, gusts ${x[5]} km/h. Hourly detail needs live data.</p>`;return}
+ const {h,d,now}=data,date=d.time[sel];
+ const all=h.time.map((t,i)=>({t,i}));
+ const list=sel?all.filter(x=>x.t.startsWith(date)):all.filter(x=>x.t.slice(0,13)>=now).slice(0,24);
+ $('hourTitle').textContent=(sel?name+', hour by hour':'Next 24 hours');
+ $('hours').innerHTML=list.map(x=>`<div><span>${x.t.slice(11,13)}:00</span>${icon(sky(h,x.i))}<b>${r(h.temperature_2m[x.i])}°</b></div>`).join('');
+ stop();$('hours').scrollLeft=0;
+ $('curveSec').hidden=false;curve(list.map(x=>h.temperature_2m[x.i]));
+ bars('Chance of rain, '+(sel?name:'next 24 hours'),list.map((x,n)=>[n%3?'\u00a0':x.t.slice(11,13),h.precipitation_probability[x.i]??0]));
+}
+function snapName(i){const b=$('week').children[i];return b.firstElementChild.textContent}
+$('week').onclick=e=>{const b=e.target.closest('.day');if(b){sel=+b.dataset.i;show()}};
+function bars(title,list){$('rainTitle').textContent=title;const every=list.length>8?3:1;
+ $('bars').innerHTML=list.map(([l,v],n)=>`<div title="${v}%"><span>${n%every?'\u00a0':v+'%'}</span><em><i style="height:${v}%"></i></em><span>${n%every?'\u00a0':l}</span></div>`).join('')}
+function offline(){
+ const t=snap[0];
+ $('temp').textContent='10°';$('cond').textContent=`Clear  ${t[3]}° / ${t[2]}°`;
+ rows([['Precipitation',t[4]+'%'],['Max wind gust',t[5]+' km/h']]);
+ data=null;bars('Chance of rain by day',snap.map(x=>[x[0],x[4]]));week(snap);show();
+ $('status').textContent='Offline. Saved forecast from 14 December 2026';
+}
+async function load(){
+ $('status').textContent='Updating…';
+ try{
+  const res=await fetch('https://api.open-meteo.com/v1/forecast?latitude=36.47&longitude=2.83&timezone=Africa%2FAlgiers&forecast_days=8&wind_speed_unit=kmh&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m,apparent_temperature,wind_direction_10m,wind_gusts_10m,pressure_msl,dew_point_2m,is_day&hourly=is_day,temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max');
+  if(!res.ok)throw 0;
+  const {current:c,hourly:h,daily:d}=await res.json();
+  const days=d.time.map((t,i)=>[new Date(t+'T12:00').toLocaleDateString('en',{weekday:'short'}),kind(d.weather_code[i]),r(d.temperature_2m_max[i]),r(d.temperature_2m_min[i]),d.precipitation_probability_max[i]??0]);
+  const up=d.sunrise[0],down=d.sunset[0],mins=x=>+x.slice(11,13)*60+ +x.slice(14,16);
+  const pct=Math.max(0,Math.min(100,(mins(c.time)-mins(up))/(mins(down)-mins(up))*100));
+  $('sun').hidden=false;$('sun').innerHTML=`<h2>Daylight</h2><div class="track"><i style="width:${pct}%"></i></div><div class="ends"><span>Sunrise ${up.slice(11)}</span><span>Sunset ${down.slice(11)}</span></div>`;
+  $('temp').textContent=r(c.temperature_2m)+'°';
+  $('cond').textContent=`${kind(c.weather_code)}  ${days[0][3]}° / ${days[0][2]}°`;
+  rows([['Feels like',r(c.apparent_temperature)+'°'],['Precipitation',days[0][4]+'%'],['Humidity',c.relative_humidity_2m+'%'],['Wind',r(c.wind_speed_10m)+' km/h '+['N','NE','E','SE','S','SW','W','NW'][r(c.wind_direction_10m/45)%8]],['Wind gusts',r(c.wind_gusts_10m)+' km/h'],['Pressure',r(c.pressure_msl)+' hPa'],['Dew point',r(c.dew_point_2m)+'°'],['UV index, today’s peak',r(d.uv_index_max[0])]]);
+  data={h,d,now:c.time.slice(0,13)};week(days);show();
+  $('status').textContent=`Last update ${c.time.slice(11)}`;
+ }catch(e){offline()}
+}
+let goal=0,pos=0,raf=0,last=0;
+const calm=matchMedia('(prefers-reduced-motion: reduce)');
+function stop(){cancelAnimationFrame(raf);raf=0}
+function glide(t){
+ const el=$('hours'),dt=Math.min(64,Math.max(0,t-last));last=t;
+ pos+=(goal-pos)*(1-Math.exp(-dt/110));
+ if(Math.abs(goal-pos)<.5){el.scrollLeft=goal;raf=0;return}
+ el.scrollLeft=pos;raf=requestAnimationFrame(glide);
+}
+$('hours').addEventListener('wheel',e=>{
+ if(e.ctrlKey)return;
+ const el=e.currentTarget,d=(Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY)*(e.deltaMode?40:1);
+ const max=el.scrollWidth-el.clientWidth,from=raf?goal:el.scrollLeft;
+ if((d<0&&from<=0)||(d>0&&from>=max-1))return;
+ e.preventDefault();
+ goal=Math.max(0,Math.min(max,from+d*1.2));
+ if(calm.matches){el.scrollLeft=goal;return}
+ if(!raf){pos=el.scrollLeft;last=performance.now();raf=requestAnimationFrame(glide)}
+},{passive:false});
+$('refresh').onclick=load;
+offline();load();
+setInterval(load,9e5);
+let ask;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;$('install').hidden=false});
+$('install').onclick=async()=>{if(!ask)return;ask.prompt();await ask.userChoice;ask=null;$('install').hidden=true};
+addEventListener('appinstalled',()=>$('install').hidden=true);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
