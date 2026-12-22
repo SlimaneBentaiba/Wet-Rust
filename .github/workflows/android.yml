@@ -100,6 +100,13 @@ jobs:
           rm -rf "$RES/mipmap-anydpi-v26" "$RES/drawable" "$RES/drawable-v24"
           cp -r assets/android/res/. "$RES/"
           cp assets/android/MainActivity.kt "$PROJECT_DIR/app/src/main/kotlin/dev/dioxus/main/MainActivity.kt"
+          # dx 0.7.10 does not turn on BuildConfig, but its Logger.kt needs it.
+          GRADLE_FILE="$PROJECT_DIR/app/build.gradle.kts"
+          [ -f "$GRADLE_FILE" ] || GRADLE_FILE="$PROJECT_DIR/app/build.gradle"
+          if ! grep -q 'buildConfig' "$GRADLE_FILE"; then
+            sed -i '0,/^android {/s//android {\n    buildFeatures { buildConfig = true }/' "$GRADLE_FILE"
+          fi
+          grep -q 'buildConfig = true' "$GRADLE_FILE"
           # The launch activity uses the dark splash theme.
           MANIFEST="$PROJECT_DIR/app/src/main/AndroidManifest.xml"
           sed -i 's#android:theme="@style/AppTheme"#android:theme="@style/SplashTheme"#g' "$MANIFEST"
