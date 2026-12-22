@@ -574,8 +574,36 @@ fn font_css() -> String {
     )
 }
 
+// Android shell page: black from the first frame and safe-area ready.
+// The app's own head tags and CSS are added by Dioxus after the page loads.
+#[cfg(target_os = "android")]
+const ANDROID_INDEX: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<style>html,body{background:#000;color:#fff;margin:0;padding:0;min-height:100%;color-scheme:dark}#main{background:#000;min-height:100vh}</style>
+</head>
+<body>
+<div id="main"></div>
+</body>
+</html>
+"#;
+
 fn main() {
-    dioxus::launch(App);
+    #[cfg(target_os = "android")]
+    {
+        let cfg = dioxus::mobile::Config::new()
+            .with_custom_index(ANDROID_INDEX.to_string())
+            .with_background_color((0, 0, 0, 255));
+        dioxus::LaunchBuilder::mobile().with_cfg(cfg).launch(App);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        dioxus::launch(App);
+    }
 }
 
 fn App() -> Element {
@@ -796,7 +824,7 @@ fn App() -> Element {
 
     rsx! {
         Title { "Wet" }
-        Meta { name: "viewport", content: "width=device-width, initial-scale=1" }
+        Meta { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }
         Meta { name: "theme-color", content: "#000000" }
         Link { rel: "icon", href: ICON_ICO }
         Link { rel: "apple-touch-icon", href: ICON_192 }

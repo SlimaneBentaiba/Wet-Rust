@@ -1,4 +1,4 @@
-name: Build Android debug APK
+name: Build Android release APK
 
 on:
   workflow_dispatch:
@@ -63,7 +63,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          key: android-debug
+          key: android-release
 
       - name: Cache Gradle and dx files
         uses: actions/cache@v4
@@ -84,23 +84,59 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           "$HOME/.cargo/bin/dx" --version
 
-      - name: Build the debug APK with dx
+      - name: Build the release app with dx (arm64 only)
         run: |
-          dx build --platform android --target aarch64-linux-android --features mobile --verbose
+          dx build --platform android --release --target aarch64-linux-android --features mobile --verbose
 
-      - name: Put the Wet launcher icons into the Android project
+      - name: Add the Wet icons, dark theme, splash screen and MainActivity, then build the release APK
         run: |
           set -euo pipefail
           PROJECT_DIR="$(dirname "$(find target/dx -type f -name gradlew | head -n 1)")"
           echo "Android project: $PROJECT_DIR"
           RES="$PROJECT_DIR/app/src/main/res"
-          # dx 0.7.10 always writes its default Dioxus icons. Replace them with ours.
+          # dx 0.7.10 writes its own default icons, theme and MainActivity.
+          # Remove the defaults and use our files from assets/android instead.
           find "$RES" -name 'ic_launcher.webp' -delete
-          rm -f "$RES/mipmap-anydpi-v26/ic_launcher.xml"
-          cp -r assets/android/mipmap-* "$RES/"
+          rm -rf "$RES/mipmap-anydpi-v26" "$RES/drawable" "$RES/drawable-v24"
+          cp -r assets/android/res/. "$RES/"
+          cp assets/android/MainActivity.kt "$PROJECT_DIR/app/src/main/kotlin/dev/dioxus/main/MainActivity.kt"
+          # The launch activity uses the dark splash theme.
+          MANIFEST="$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+          sed -i 's#android:theme="@style/AppTheme"#android:theme="@style/SplashTheme"#g' "$MANIFEST"
+          test -f "$RES/mipmap-anydpi-v26/ic_launcher.xml"
+          test -f "$RES/values/styles.xml"
+          test -f "$RES/values-v31/styles.xml"
+          grep -q 'android:theme="@style/SplashTheme"' "$MANIFEST"
           cd "$PROJECT_DIR"
-          ./gradlew assembleDebug --console=plain
-          echo "APK_PATH=$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          ./gradlew assembleRelease --console=plain
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Sign the release APK
+        run: |
+          set -euo pipefail
+          # Throwaway signing key so the APK can be installed on a phone.
+          KEYSTORE="$RUNNER_TEMP/wet-release.jks"
+          STORE_PASS="wetdebugkey"
+          ALIAS="wet"
+          keytool -genkeypair \
+            -keystore "$KEYSTORE" \
+            -alias "$ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$STORE_PASS" -keypass "$STORE_PASS" \
+            -dname "CN=Wet, OU=Wet, O=Wet, C=US"
+          TOOLS="$ANDROID_HOME/build-tools/${BUILD_TOOLS}"
+          OUT_DIR="$PROJECT_DIR/app/build/outputs/apk/release"
+          UNSIGNED="$OUT_DIR/app-release-unsigned.apk"
+          ALIGNED="$OUT_DIR/app-release-aligned.apk"
+          SIGNED="$OUT_DIR/app-release-signed.apk"
+          ls -lh "$OUT_DIR"
+          "$TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
+          "$TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" --ks-key-alias "$ALIAS" \
+            --ks-pass "pass:$STORE_PASS" --key-pass "pass:$STORE_PASS" \
+            --out "$SIGNED" "$ALIGNED"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$SIGNED"
+          echo "APK_PATH=$SIGNED" >> "$GITHUB_ENV"
 
       - name: Check app name, identifier and INTERNET permission
         run: |
@@ -116,10 +152,27 @@ jobs:
           unzip -l "$APK_PATH" | grep -q "lib/arm64-v8a/libmain.so"
           echo "APK checks passed."
 
-      - name: Upload the APK
+      - name: Print the APK and native library sizes
+        run: |
+          set -euo pipefail
+          APK_BYTES="$(stat -c%s "$APK_PATH")"
+          SO_BYTES="$(unzip -l "$APK_PATH" | awk '/lib\/arm64-v8a\/libmain\.so$/ {print $1; exit}')"
+          APK_MB="$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.2f", b/1048576 }')"
+          SO_MB="$(awk -v b="$SO_BYTES" 'BEGIN { printf "%.2f", b/1048576 }')"
+          {
+            echo "Signed APK: $(basename "$APK_PATH")"
+            echo "APK size: ${APK_MB} MB (${APK_BYTES} bytes)"
+            echo "Native library lib/arm64-v8a/libmain.so: ${SO_MB} MB (${SO_BYTES} bytes)"
+            echo ""
+            echo "Largest files in the APK:"
+            unzip -l "$APK_PATH" | awk 'NR > 3 && NF >= 4 && $1 ~ /^[0-9]+$/ {printf "%10d  %s\n", $1, $4}' | sort -k1 -n -r | head -n 15
+          } | tee /tmp/apk-sizes.txt
+          cat /tmp/apk-sizes.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: wet-android-debug
+          name: wet-android-release
           path: ${{ env.APK_PATH }}
           if-no-files-found: error
           retention-days: 30

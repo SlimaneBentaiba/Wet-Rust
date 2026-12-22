@@ -31,6 +31,14 @@ default = ["web"]
 web = ["dioxus/web"]
 mobile = ["dioxus/mobile"]
 
+# Release profile optimized for a small Android APK.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
 # Keep build output small so the dev build fits on a full disk.
 [profile.wasm-dev]
 inherits = "dev"
