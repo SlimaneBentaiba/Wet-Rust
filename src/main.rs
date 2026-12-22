@@ -262,15 +262,36 @@ fn apply_offline(mut s: Store) {
         .set("Offline. Saved forecast from 14 December 2026".to_string());
 }
 
+/// One shared HTTP client (the TLS setup is slow, so build it only once)
+/// with timeouts, so a bad connection cannot leave "Updating…" stuck.
+#[cfg(not(target_arch = "wasm32"))]
+fn http() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(6))
+            .timeout(std::time::Duration::from_secs(12))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+async fn fetch_forecast() -> Option<ApiResp> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let res = http().get(API).send().await;
+    #[cfg(target_arch = "wasm32")]
+    let res = reqwest::get(API).await;
+    match res {
+        Ok(r) if r.status().is_success() => r.json::<ApiResp>().await.ok(),
+        _ => None,
+    }
+}
+
 /// Port of the old `load()`: fetch Open-Meteo and fill the page.
 async fn load(mut s: Store) {
     s.status.set("Updating…".to_string());
 
-    let parsed = match reqwest::get(API).await {
-        Ok(res) if res.status().is_success() => res.json::<ApiResp>().await.ok(),
-        _ => None,
-    };
-    let Some(api) = parsed else {
+    let Some(api) = fetch_forecast().await else {
         apply_offline(s);
         return;
     };
@@ -569,13 +590,14 @@ async fn sleep_ms(ms: u32) {
 
 fn font_css() -> String {
     format!(
-        "@font-face{{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:swap;src:url(\"{}\") format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}}\n@font-face{{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:swap;src:url(\"{}\") format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}}",
+        "@font-face{{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url(\"{}\") format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}}\n@font-face{{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url(\"{}\") format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}}",
         GEIST_LATIN, GEIST_LATIN_EXT
     )
 }
 
-// Android shell page: black from the first frame and safe-area ready.
-// The app's own head tags and CSS are added by Dioxus after the page loads.
+// Android shell page. It already contains the CSS, the fonts and the Wet
+// logo, so the first frame is styled and the logo stays on screen (in the
+// same place as the native launch screen) until the app has drawn.
 #[cfg(target_os = "android")]
 const ANDROID_INDEX: &str = r##"<!DOCTYPE html>
 <html lang="en">
@@ -584,19 +606,57 @@ const ANDROID_INDEX: &str = r##"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
-<style>html,body{background:#000;color:#fff;margin:0;padding:0;min-height:100%;color-scheme:dark}#main{background:#000;min-height:100vh}</style>
+<title>Wet</title>
+<style>html,body{background:#000;color:#fff;margin:0;padding:0;min-height:100%;color-scheme:dark}#main{background:#000;min-height:100vh}
+#boot{position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center}
+#boot img{width:240px;height:240px}</style>
+<style>__FONTS__</style>
+<style>__CSS__</style>
 </head>
 <body>
 <div id="main"></div>
+<div id="boot"><img alt="" src="__LOGO__"></div>
+<script>
+(function(){
+var main=document.getElementById('main'),boot=document.getElementById('boot'),done=false,n=0;
+function told(){
+  if(window.WetNative){try{window.WetNative.ready();}catch(e){}return;}
+  if(++n<25)setTimeout(told,200);
+}
+function finish(){
+  if(done)return;done=true;
+  if(boot&&boot.parentNode)boot.parentNode.removeChild(boot);
+  told();
+}
+function soon(){
+  requestAnimationFrame(function(){requestAnimationFrame(finish);});
+  setTimeout(finish,500);
+}
+if(main.firstChild){soon();}
+else{
+  var mo=new MutationObserver(function(){if(main.firstChild){mo.disconnect();soon();}});
+  mo.observe(main,{childList:true});
+}
+setTimeout(finish,6000);
+})();
+</script>
 </body>
 </html>
 "##;
+
+#[cfg(target_os = "android")]
+fn android_index() -> String {
+    ANDROID_INDEX
+        .replace("__FONTS__", &font_css())
+        .replace("__CSS__", include_str!("../assets/main.css"))
+        .replace("__LOGO__", include_str!("../assets/android/splash_logo.b64").trim())
+}
 
 fn main() {
     #[cfg(target_os = "android")]
     {
         let cfg = dioxus::mobile::Config::new()
-            .with_custom_index(ANDROID_INDEX.to_string())
+            .with_custom_index(android_index())
             .with_background_color((0, 0, 0, 255));
         dioxus::LaunchBuilder::mobile().with_cfg(cfg).launch(App);
     }
@@ -820,16 +880,22 @@ fn App() -> Element {
         .collect();
 
     let sun_shown = sun_info.is_some();
-    let font_style = font_css();
+
+    // On Android the shell page already has the title, viewport, CSS and fonts,
+    // so nothing has to be injected at startup.
+    let inject_head = !cfg!(target_os = "android");
+    let font_style = if inject_head { font_css() } else { String::new() };
 
     rsx! {
-        Title { "Wet" }
-        Meta { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }
-        Meta { name: "theme-color", content: "#000000" }
-        Link { rel: "icon", href: ICON_ICO }
-        Link { rel: "apple-touch-icon", href: ICON_192 }
-        Stylesheet { href: CSS }
-        style { "{font_style}" }
+        if inject_head {
+            Title { "Wet" }
+            Meta { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }
+            Meta { name: "theme-color", content: "#000000" }
+            Link { rel: "icon", href: ICON_ICO }
+            Link { rel: "apple-touch-icon", href: ICON_192 }
+            Stylesheet { href: CSS }
+            style { "{font_style}" }
+        }
 
         main {
             header {

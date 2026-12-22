@@ -3,7 +3,8 @@
     <style name="SplashTheme" parent="@style/Theme.AppCompat.NoActionBar">
         <item name="android:windowSplashScreenBackground">@color/black</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="android:windowBackground">@color/black</item>
+        <!-- After the system splash, keep black + logo until the app draws. -->
+        <item name="android:windowBackground">@drawable/splash_background</item>
         <item name="android:colorBackground">@color/black</item>
         <item name="android:statusBarColor">@color/black</item>
         <item name="android:navigationBarColor">@color/black</item>

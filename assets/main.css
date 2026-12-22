@@ -69,3 +69,7 @@ button:focus-visible,.day:focus-visible{outline:2px solid var(--fg);outline-offs
 main{padding-top:calc(56px + env(safe-area-inset-top));padding-bottom:calc(32px + env(safe-area-inset-bottom));padding-left:calc(48px + env(safe-area-inset-left));padding-right:calc(48px + env(safe-area-inset-right))}
 @media(max-width:860px){main{padding-top:calc(32px + env(safe-area-inset-top));padding-bottom:calc(40px + env(safe-area-inset-bottom));padding-left:calc(20px + env(safe-area-inset-left));padding-right:calc(20px + env(safe-area-inset-right))}}
 }
+
+/* hide scroll bars everywhere */
+html,body,*{scrollbar-width:none;-ms-overflow-style:none}
+::-webkit-scrollbar{display:none;width:0;height:0}
