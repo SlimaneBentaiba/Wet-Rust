@@ -107,6 +107,11 @@ jobs:
             sed -i '0,/^android {/s//android {\n    buildFeatures { buildConfig = true }/' "$GRADLE_FILE"
           fi
           grep -q 'buildConfig = true' "$GRADLE_FILE"
+          # dx writes wry's Logger.kt in package dev.dioxus.main, but BuildConfig
+          # lives in the app package com.slimane.wet. Point Logger.kt there.
+          LOGGER_KT="$(find "$PROJECT_DIR/app/src/main/kotlin" -name 'Logger.kt' | head -n 1)"
+          sed -i 's/BuildConfig\.DEBUG/com.slimane.wet.BuildConfig.DEBUG/g' "$LOGGER_KT"
+          grep -q 'com.slimane.wet.BuildConfig.DEBUG' "$LOGGER_KT"
           # The launch activity uses the dark splash theme.
           MANIFEST="$PROJECT_DIR/app/src/main/AndroidManifest.xml"
           sed -i 's#android:theme="@style/AppTheme"#android:theme="@style/SplashTheme"#g' "$MANIFEST"
