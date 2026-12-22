@@ -577,7 +577,7 @@ fn font_css() -> String {
 // Android shell page: black from the first frame and safe-area ready.
 // The app's own head tags and CSS are added by Dioxus after the page loads.
 #[cfg(target_os = "android")]
-const ANDROID_INDEX: &str = r#"<!DOCTYPE html>
+const ANDROID_INDEX: &str = r##"<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -590,7 +590,7 @@ const ANDROID_INDEX: &str = r#"<!DOCTYPE html>
 <div id="main"></div>
 </body>
 </html>
-"#;
+"##;
 
 fn main() {
     #[cfg(target_os = "android")]
