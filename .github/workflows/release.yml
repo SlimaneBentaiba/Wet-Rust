@@ -1,0 +1,350 @@
+name: Release Android and Windows builds
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  # Keep dx in sync with the dioxus version in Cargo.lock.
+  DIOXUS_VERSION: "0.7.10"
+  ANDROID_API: "34"
+  BUILD_TOOLS: "34.0.0"
+  NDK_VERSION: "27.0.12077973"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up the Android SDK tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Install Android platform, build tools and NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          if ! command -v sdkmanager > /dev/null 2>&1; then
+            CMDLINE_BIN="$(dirname "$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)")"
+            export PATH="$CMDLINE_BIN:$PATH"
+          fi
+          sdkmanager --version
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          sdkmanager --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-${ANDROID_API}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          test -d "$SDK_ROOT/platforms/android-${ANDROID_API}"
+          test -d "$SDK_ROOT/build-tools/${BUILD_TOOLS}"
+          test -d "$SDK_ROOT/ndk/${NDK_VERSION}"
+
+      - name: Set up Rust with the Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: android-release
+
+      - name: Cache Gradle and dx files
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.dx
+          key: android-gradle-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Dioxus.toml') }}
+          restore-keys: |
+            android-gradle-${{ runner.os }}-
+
+      - name: Install the Dioxus CLI (prebuilt binary)
+        run: |
+          curl -fsSL -o /tmp/dx.zip "https://github.com/DioxusLabs/dioxus/releases/download/v${DIOXUS_VERSION}/dx-x86_64-unknown-linux-gnu.zip"
+          unzip -o -d "$HOME/.cargo/bin" /tmp/dx.zip
+          chmod +x "$HOME/.cargo/bin/dx"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/dx" --version
+
+      - name: Build the release app with dx (arm64 only)
+        env:
+          # Android 15/16 supports 16 KB memory pages. Align the native library
+          # to 16 KB so the APK works on both 4 KB and 16 KB devices.
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          dx build --platform android --release --target aarch64-linux-android --features mobile --locked --verbose
+
+      - name: Add the Wet icons, dark theme, splash screen and MainActivity, then build the release APK
+        run: |
+          set -euo pipefail
+          PROJECT_DIR="$(dirname "$(find target/dx -type f -name gradlew | head -n 1)")"
+          echo "Android project: $PROJECT_DIR"
+          RES="$PROJECT_DIR/app/src/main/res"
+          find "$RES" -name 'ic_launcher.webp' -delete
+          rm -rf "$RES/mipmap-anydpi-v26" "$RES/drawable" "$RES/drawable-v24"
+          cp -r assets/android/res/. "$RES/"
+          cp assets/android/MainActivity.kt "$PROJECT_DIR/app/src/main/kotlin/dev/dioxus/main/MainActivity.kt"
+          GRADLE_FILE="$PROJECT_DIR/app/build.gradle.kts"
+          [ -f "$GRADLE_FILE" ] || GRADLE_FILE="$PROJECT_DIR/app/build.gradle"
+          if ! grep -q 'buildConfig' "$GRADLE_FILE"; then
+            sed -i '0,/^android {/s//android {\n    buildFeatures { buildConfig = true }/' "$GRADLE_FILE"
+          fi
+          grep -q 'buildConfig = true' "$GRADLE_FILE"
+          LOGGER_KT="$(find "$PROJECT_DIR/app/src/main/kotlin" -name 'Logger.kt' | head -n 1)"
+          sed -i 's/BuildConfig\.DEBUG/com.slimane.wet.BuildConfig.DEBUG/g' "$LOGGER_KT"
+          grep -q 'com.slimane.wet.BuildConfig.DEBUG' "$LOGGER_KT"
+          MANIFEST="$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+          sed -i 's#android:theme="@style/AppTheme"#android:theme="@style/SplashTheme"#g' "$MANIFEST"
+          test -f "$RES/mipmap-anydpi-v26/ic_launcher.xml"
+          test -f "$RES/values/styles.xml"
+          test -f "$RES/values-v31/styles.xml"
+          grep -q 'android:theme="@style/SplashTheme"' "$MANIFEST"
+          cd "$PROJECT_DIR"
+          ./gradlew assembleRelease --console=plain
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Sign the release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/wet-release.jks"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "Signing with the keystore from GitHub Actions secrets."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            ALIAS="$ANDROID_KEY_ALIAS"
+            STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_PASS="$ANDROID_KEY_PASSWORD"
+          else
+            echo "::warning::Android signing secrets are not all set. Falling back to a throwaway debug key; this APK is not for store release."
+            ALIAS="wet"
+            STORE_PASS="wetdebugkey"
+            KEY_PASS="$STORE_PASS"
+            keytool -genkeypair \
+              -keystore "$KEYSTORE" \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASS" -keypass "$STORE_PASS" \
+              -dname "CN=Wet, OU=Wet, O=Wet, C=US"
+          fi
+          TOOLS="$ANDROID_HOME/build-tools/${BUILD_TOOLS}"
+          OUT_DIR="$PROJECT_DIR/app/build/outputs/apk/release"
+          UNSIGNED="$OUT_DIR/app-release-unsigned.apk"
+          ALIGNED="$OUT_DIR/app-release-aligned.apk"
+          SIGNED="$OUT_DIR/app-release-signed.apk"
+          ls -lh "$OUT_DIR"
+          "$TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
+          "$TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" --ks-key-alias "$ALIAS" \
+            --ks-pass "pass:$STORE_PASS" --key-pass "pass:$KEY_PASS" \
+            --out "$SIGNED" "$ALIGNED"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$SIGNED"
+          APK_NAME="Wet-${GITHUB_REF_NAME}-android.apk"
+          cp "$SIGNED" "$GITHUB_WORKSPACE/$APK_NAME"
+          echo "APK_PATH=$GITHUB_WORKSPACE/$APK_NAME" >> "$GITHUB_ENV"
+
+      - name: Check app name, identifier, INTERNET permission and 16 KB ELF alignment
+        run: |
+          set -euo pipefail
+          AAPT="$ANDROID_HOME/build-tools/${BUILD_TOOLS}/aapt"
+          "$AAPT" dump badging "$APK_PATH" > /tmp/apk-info.txt
+          grep -q "package: name='com.slimane.wet'" /tmp/apk-info.txt
+          grep -q "application-label:'Wet'" /tmp/apk-info.txt
+          "$AAPT" dump permissions "$APK_PATH" > /tmp/apk-permissions.txt
+          grep -q "android.permission.INTERNET" /tmp/apk-permissions.txt
+          unzip -l "$APK_PATH" | grep -q "lib/arm64-v8a/libmain.so"
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          EXTRACT_DIR="$(mktemp -d)"
+          unzip -o "$APK_PATH" "lib/arm64-v8a/libmain.so" -d "$EXTRACT_DIR" > /dev/null
+          SO="$EXTRACT_DIR/lib/arm64-v8a/libmain.so"
+          ALIGNS="$("$READELF" -l "$SO" | awk '$1 == "LOAD" { print $NF }')"
+          echo "PT_LOAD alignments in libmain.so:"
+          echo "$ALIGNS"
+          COUNT=0
+          for align in $ALIGNS; do
+            COUNT=$((COUNT + 1))
+            if (( align < 0x4000 )); then
+              echo "::error::libmain.so LOAD segment alignment $align is below 16 KB (0x4000)."
+              exit 1
+            fi
+          done
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::No LOAD segments found in libmain.so."
+            exit 1
+          fi
+          echo "APK checks passed, including 16 KB ELF page alignment."
+
+      - name: Upload the Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: wet-android-release
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+          retention-days: 5
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: windows-desktop
+
+      - name: Run the tests
+        run: cargo test --locked --no-default-features --features desktop
+
+      - name: Install the Dioxus CLI (prebuilt binary)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/DioxusLabs/dioxus/releases/download/v$env:DIOXUS_VERSION/dx-x86_64-pc-windows-msvc.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "dx.zip"
+          $bin = Join-Path $env:USERPROFILE ".cargo\bin"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $bin -Force
+          & (Join-Path $bin "dx.exe") --version
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build the release desktop app
+        shell: bash
+        run: |
+          set -euo pipefail
+          dx build --platform desktop --release --no-default-features --features desktop --locked --verbose
+
+      - name: Package the desktop app as a zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Get-ChildItem -Path "target/dx" -Recurse -Filter "wet.exe" |
+            Where-Object { $_.FullName -match '\\release\\' } |
+            Select-Object -First 1
+          if (-not $exe) { throw "wet.exe was not found under target/dx" }
+          $appDir = $exe.DirectoryName
+          Write-Host "Exe folder: $appDir"
+          Get-ChildItem $appDir -Recurse | Select-Object FullName, Length
+
+          $stage = "dist/Wet-windows"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Path (Join-Path $appDir "*") -Destination $stage -Recurse -Force
+          if (-not (Test-Path (Join-Path $stage "wet.exe"))) { throw "wet.exe is missing from the staging folder" }
+          if (-not (Test-Path (Join-Path $stage "assets"))) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $stage "assets") | Out-Null
+            Copy-Item -Path "assets/main.css" -Destination (Join-Path $stage "assets/main.css") -Force
+            Copy-Item -Path "assets/fonts" -Destination (Join-Path $stage "assets/fonts") -Recurse -Force
+            Copy-Item -Path "assets/icon-dark-512.png" -Destination (Join-Path $stage "assets/icon-dark-512.png") -Force
+            Copy-Item -Path "assets/icon-dark.ico" -Destination (Join-Path $stage "assets/icon-dark.ico") -Force
+            Copy-Item -Path "assets/icon-dark-192.png" -Destination (Join-Path $stage "assets/icon-dark-192.png") -Force
+          }
+
+          $zip = "Wet-$env:GITHUB_REF_NAME-windows.zip"
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
+          if (-not (Test-Path $zip)) { throw "zip was not created" }
+          Get-Item $zip | Select-Object Name, Length
+          Write-Host "Packaged $zip"
+
+      - name: Upload the Windows desktop zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: wet-windows-release
+          path: Wet-*-windows.zip
+          if-no-files-found: error
+          retention-days: 5
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: wet-android-release
+          path: dist
+
+      - name: Download the Windows zip
+        uses: actions/download-artifact@v4
+        with:
+          name: wet-windows-release
+          path: dist
+
+      - name: Make checksums and release notes
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          APK="Wet-${TAG}-android.apk"
+          ZIP="Wet-${TAG}-windows.zip"
+          ls -lh dist
+          test -f "dist/$APK"
+          test -f "dist/$ZIP"
+          cd dist
+          sha256sum "$APK" > "$APK.sha256"
+          sha256sum "$ZIP" > "$ZIP.sha256"
+          {
+            echo "## Downloads"
+            echo ""
+            echo "- **Android (arm64, Android 7.0+):** \`$APK\` — signed release APK."
+            echo "- **Windows (x64, Windows 10/11):** \`$ZIP\` — unzip, then run \`wet.exe\`. It uses the Microsoft WebView2 runtime, which is already on Windows 11 and most Windows 10 PCs."
+            echo ""
+            echo "SHA-256 checksums are in \`$APK.sha256\` and \`$ZIP.sha256\`."
+            echo ""
+            echo "## What's New"
+            echo ""
+            echo "- Added the Windows desktop app (\`.exe\`, x64) built from the same Rust/Dioxus code as Android."
+            echo "- Windows window title, size, dark background and app icon are set in the desktop platform module."
+            echo "- Android build is unchanged: same UI, same dark splash, arm64 APK."
+            echo "- Android and Windows now build in separate CI workflows. Tagged \`v*\` releases publish both files."
+            echo "- Android release signing uses the \`ANDROID_KEYSTORE_*\` secrets, with a safe debug-key fallback and a 16 KB ELF page-alignment check."
+            echo ""
+            echo "## SHA-256"
+            echo ""
+            echo "\`\`\`"
+            cat "$APK.sha256" "$ZIP.sha256"
+            echo "\`\`\`"
+          } > notes.md
+          cat notes.md
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK="dist/Wet-${TAG}-android.apk"
+          ZIP="dist/Wet-${TAG}-windows.zip"
+          NOTES="dist/notes.md"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$ZIP" "$APK.sha256" "$ZIP.sha256" --clobber
+            gh release edit "$TAG" --title "Wet $TAG" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" "$APK" "$ZIP" "$APK.sha256" "$ZIP.sha256" \
+              --title "Wet $TAG" --notes-file "$NOTES" --target "$GITHUB_SHA"
+          fi
+          gh release view "$TAG" --json url,assets --jq '.url, (.assets[].name)'

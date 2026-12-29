@@ -2,6 +2,15 @@ name: Build Android release APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "assets/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Dioxus.toml"
+      - ".github/workflows/android.yml"
 
 permissions:
   contents: read
@@ -85,6 +94,10 @@ jobs:
           "$HOME/.cargo/bin/dx" --version
 
       - name: Build the release app with dx (arm64 only)
+        env:
+          # Android 15/16 supports 16 KB memory pages. Align the native library
+          # to 16 KB so the APK works on both 4 KB and 16 KB devices.
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
           dx build --platform android --release --target aarch64-linux-android --features mobile --verbose
 
@@ -124,18 +137,32 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Sign the release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          # Throwaway signing key so the APK can be installed on a phone.
           KEYSTORE="$RUNNER_TEMP/wet-release.jks"
-          STORE_PASS="wetdebugkey"
-          ALIAS="wet"
-          keytool -genkeypair \
-            -keystore "$KEYSTORE" \
-            -alias "$ALIAS" \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "$STORE_PASS" -keypass "$STORE_PASS" \
-            -dname "CN=Wet, OU=Wet, O=Wet, C=US"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "Signing with the keystore from GitHub Actions secrets."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            ALIAS="$ANDROID_KEY_ALIAS"
+            STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_PASS="$ANDROID_KEY_PASSWORD"
+          else
+            echo "::warning::Android signing secrets are not all set. Falling back to a throwaway debug key; this APK is not for store release."
+            ALIAS="wet"
+            STORE_PASS="wetdebugkey"
+            KEY_PASS="$STORE_PASS"
+            keytool -genkeypair \
+              -keystore "$KEYSTORE" \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASS" -keypass "$STORE_PASS" \
+              -dname "CN=Wet, OU=Wet, O=Wet, C=US"
+          fi
           TOOLS="$ANDROID_HOME/build-tools/${BUILD_TOOLS}"
           OUT_DIR="$PROJECT_DIR/app/build/outputs/apk/release"
           UNSIGNED="$OUT_DIR/app-release-unsigned.apk"
@@ -145,7 +172,7 @@ jobs:
           "$TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
           "$TOOLS/apksigner" sign \
             --ks "$KEYSTORE" --ks-key-alias "$ALIAS" \
-            --ks-pass "pass:$STORE_PASS" --key-pass "pass:$STORE_PASS" \
+            --ks-pass "pass:$STORE_PASS" --key-pass "pass:$KEY_PASS" \
             --out "$SIGNED" "$ALIGNED"
           "$TOOLS/apksigner" verify --verbose --print-certs "$SIGNED"
           echo "APK_PATH=$SIGNED" >> "$GITHUB_ENV"
@@ -163,6 +190,30 @@ jobs:
           grep -q "android.permission.INTERNET" /tmp/apk-permissions.txt
           unzip -l "$APK_PATH" | grep -q "lib/arm64-v8a/libmain.so"
           echo "APK checks passed."
+
+      - name: Verify 16 KB ELF page alignment for Android 15/16
+        run: |
+          set -euo pipefail
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          EXTRACT_DIR="$(mktemp -d)"
+          unzip -o "$APK_PATH" "lib/arm64-v8a/libmain.so" -d "$EXTRACT_DIR" > /dev/null
+          SO="$EXTRACT_DIR/lib/arm64-v8a/libmain.so"
+          ALIGNS="$("$READELF" -l "$SO" | awk '$1 == "LOAD" { print $NF }')"
+          echo "PT_LOAD alignments in libmain.so:"
+          echo "$ALIGNS"
+          COUNT=0
+          for align in $ALIGNS; do
+            COUNT=$((COUNT + 1))
+            if (( align < 0x4000 )); then
+              echo "::error::libmain.so LOAD segment alignment $align is below 16 KB (0x4000)."
+              exit 1
+            fi
+          done
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::No LOAD segments found in libmain.so."
+            exit 1
+          fi
+          echo "16 KB ELF page alignment verified."
 
       - name: Print the APK and native library sizes
         run: |
