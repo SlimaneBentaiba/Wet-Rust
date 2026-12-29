@@ -283,6 +283,9 @@ jobs:
     needs: [android, windows]
     runs-on: ubuntu-latest
     steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
       - name: Download the Android APK
         uses: actions/download-artifact@v4
         with:
